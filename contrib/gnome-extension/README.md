@@ -26,7 +26,7 @@ The **Equalizer** group only describes what the graphics card does: its colors f
 
 The window writes `~/.config/airglow/stopgap.json` about 0.15 s after each change, and the running effect re-reads it within a quarter of a second, so the case changes while you drag. Keys the window does not know about are kept. The file format is described in [../stopgap/README.md](../stopgap/README.md#live-settings-view-and-colors).
 
-Tested against the GNOME Shell 50 API (Borshevik / Fedora 44); `metadata.json` also allows 48 and 49.
+Tested against the GNOME Shell 50 API (Borshevik / Fedora 44); `metadata.json` also allows 48, 49 and 51 (51 runs on Borshevik / Fedora 45).
 
 ## Install
 
