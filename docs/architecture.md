@@ -123,8 +123,8 @@ Effects can work in three systems:
 ## 10. Deployment
 
 - Development happens in **toolbox/distrobox**; the host system stays read-only.
-- Runtime: a Python venv in `~/.local/share/airglow/venv` using the host `python3`. Later: Flatpak for the GUI.
-- **Risk: host Python upgrades.** On an image-based system the host Python version changes with an image update (e.g. 3.14 → 3.15), which breaks an existing venv silently. The daemon's start script checks that the venv still runs and prints a clear "recreate the venv" message; long-term, Flatpak packaging removes the problem.
+- Runtime: a Python venv in `~/.local/share/airglow/venv` built on a **uv-managed Python** (`~/.local/share/uv/python`), not on the host `python3`. Later: Flatpak for the GUI.
+- **Why not the host Python:** on an image-based system the host Python version changes with an image update or rollback (e.g. 3.14 ↔ 3.15), which breaks an existing venv silently. A uv-managed Python lives in the home directory and changes only when we upgrade it; the venv links to uv's minor-version path (`cpython-3.14-…`), so patch upgrades keep it working. The daemon's start script still checks that the venv runs and prints a clear "recreate the venv" message; long-term, Flatpak packaging removes the problem.
 - Startup race "OpenRGB is not ready yet": `Restart=on-failure` in the unit covers it, but the daemon also retries the connection itself with backoff.
 - systemd **user** units: `openrgb.service` and the daemon (`Requires=` + `After=`), with reconnect logic in the daemon.
 - **Sleep/resume:** the daemon listens to logind's `PrepareForSleep`, turns lights off before sleep and asks OpenRGB to rescan after resume (USB devices are often re-enumerated).

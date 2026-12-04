@@ -89,8 +89,8 @@ done
 if [[ -z "$PY" ]]; then
     cat >&2 <<EOF
 openrgb-python or numpy not found. Install them into the venv once:
-  python3 -m venv ~/.local/share/airglow/venv
-  ~/.local/share/airglow/venv/bin/pip install openrgb-python==0.3.8 numpy
+  uv venv --managed-python --python 3.14 ~/.local/share/airglow/venv
+  uv pip install --python ~/.local/share/airglow/venv/bin/python openrgb-python==0.3.8 numpy
 EOF
     exit 1
 fi

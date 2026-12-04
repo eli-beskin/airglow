@@ -22,14 +22,16 @@ They are bash wrappers with an embedded Python loop, started by systemd user ser
 | `airglow-eq.service` | `~/.config/systemd/user/` | Equalizer effect, `Conflicts=` with stars and cats |
 
 Runtime: a Python venv in `~/.local/share/airglow/venv` with `openrgb-python==0.3.8` and `numpy` (same path as architecture §10). `numpy` is needed only by the equalizer (FFT).
+The venv is built on a Python managed by [uv](https://docs.astral.sh/uv/) (in `~/.local/share/uv/python`), not on the host `python3`: an image update or rollback that changes the host Python version no longer breaks it.
 
 ## Install
 
-Requires OpenRGB 1.x from Flathub (`org.openrgb.OpenRGB`). Run from this folder:
+Requires OpenRGB 1.x from Flathub (`org.openrgb.OpenRGB`) and `uv` in `~/.local/bin` (installs without root: `curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh`). Run from this folder:
 
 ```bash
-python3 -m venv ~/.local/share/airglow/venv
-~/.local/share/airglow/venv/bin/pip install openrgb-python==0.3.8 numpy
+uv python install 3.14
+uv venv --managed-python --python 3.14 ~/.local/share/airglow/venv
+uv pip install --python ~/.local/share/airglow/venv/bin/python openrgb-python==0.3.8 numpy
 
 mkdir -p ~/.local/bin ~/.config/systemd/user
 cp airglow-stars.sh airglow-cats.sh airglow-palms.sh airglow-eq.sh airglow-fx ~/.local/bin/
@@ -78,7 +80,7 @@ The effects read their live settings from `~/.config/airglow/stopgap.json` (`$AI
 - Old `gpu_blink_hz` / `gpu_smooth` keys are ignored; the settings window drops them on its next save.
 - The equalizer reads only `general.view`: its colors follow the music.
 
-After an image update that changes the host Python version, recreate the venv (first two lines).
+The venv does not depend on the host Python, so image updates and rollbacks leave it alone. It points at uv's `cpython-3.14-…` link without the patch version, so `uv python upgrade` (3.14.10 → 3.14.11) keeps it working too. To move to another minor version, run the first three install lines with the new version.
 
 ## How the scripts work
 
@@ -167,5 +169,5 @@ Recorded in [docs/architecture.md](../../docs/architecture.md) (§4, §8, §10, 
 - Devices differ hugely in write cost: a USB controller takes a full frame at 30 fps for nothing, an I²C GPU controller behind the NVIDIA driver costs ~30 ms of CPU per write and stalls the desktop. Rate limits must be per device, and I²C GPU lighting is effectively static.
 - `Conflicts=` gives "only one writer" for free; in Airglow the daemon is the single writer by design.
 - Effect parameters as environment variables proved handy for tuning; they map naturally to profile JSON.
-- A venv on the host Python breaks silently when an image update changes the Python version.
+- A venv on the host Python breaks silently when an image update or rollback changes the Python version (happened on a rollback 3.15 → 3.14: the effect crash-looped with a bare `status=1`). A uv-managed Python avoids it.
 - The Python effect loops are the seed of `airglowd`'s effects engine (§8).
