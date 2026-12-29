@@ -7,6 +7,7 @@
 //   • per effect (stars, cats, palms): fans + cooler color (palms: palm and sea colors),
 //     graphics card color — a color wheel, brightness, R/G/B, HEX, presets. The graphics
 //     card glows steadily: blinking it made GNOME drop frames (see the stopgap README).
+//   • the keyboard backlight (airglow-keyboard.service): what it shows, color, brightness.
 // The equalizer picks its colors from the music, so it only gets a short description.
 //
 // How it works
@@ -29,12 +30,14 @@ const CONFIG_DIR = GLib.build_filenamev([GLib.get_user_config_dir(), 'airglow'])
 const CONFIG = GLib.build_filenamev([CONFIG_DIR, 'stopgap.json']);
 const SAVE_DELAY_MS = 150;
 
-// Must match the defaults in contrib/stopgap/airglow-{stars,cats,palms,eq}.sh and their units.
+// Must match the defaults in contrib/stopgap/airglow-{stars,cats,palms,eq}.sh and their units,
+// and in contrib/stopgap/airglow-keyboard.
 const DEFAULTS = {
     general: {view: 'side'},
     stars: {fans: [0, 255, 94], gpu: [0, 255, 94]},
     cats: {fans: [0, 255, 94], gpu: [255, 16, 120]},
     palms: {fans: [0, 255, 94], sea: [0, 140, 255], gpu: [255, 110, 0]},
+    keyboard: {mode: 'follow', color: [0, 255, 94], brightness: 100},
 };
 // Color rows of each effect group, top to bottom, with their labels (keys into T).
 const COLOR_ROWS = {
@@ -46,6 +49,7 @@ const SECTIONS = Object.keys(DEFAULTS);
 // GPU blinking was removed; its old keys are dropped when saving.
 const RETIRED_KEYS = ['gpu_blink_hz', 'gpu_smooth'];
 const VIEWS = ['side', 'front'];
+const KEYBOARD_MODES = ['follow', 'color', 'breathing', 'wave', 'spectrum', 'stored', 'off'];
 
 const PRESETS = [
     [0, 255, 94], [0, 255, 20], [0, 200, 255], [0, 70, 255], [140, 0, 255],
@@ -82,6 +86,18 @@ const STRINGS = {
         reset: 'Reset',
         pick: 'Pick a color',
         brightness: 'Brightness',
+        keyboard: 'Keyboard',
+        keyboardHint: 'Backlight of the Razer Reclusa X Mini. Nothing is written to the keyboard\'s own memory.',
+        keyboardMissing: 'The airglow-keyboard service is not running, so changes here are saved but not shown.',
+        keyboardMode: 'Show',
+        keyboardColor: 'Color',
+        mode_follow: 'Same color as the case',
+        mode_color: 'One color',
+        mode_breathing: 'Breathing',
+        mode_wave: 'Wave',
+        mode_spectrum: 'Color cycle',
+        mode_stored: 'Stored in the keyboard',
+        mode_off: 'Off',
     },
     ru: {
         page: 'Подсветка',
@@ -111,6 +127,18 @@ const STRINGS = {
         reset: 'Сбросить',
         pick: 'Выбрать цвет',
         brightness: 'Яркость',
+        keyboard: 'Клавиатура',
+        keyboardHint: 'Подсветка Razer Reclusa X Mini. В память самой клавиатуры ничего не записывается.',
+        keyboardMissing: 'Сервис airglow-keyboard не запущен: настройки сохранятся, но клавиатура не изменится.',
+        keyboardMode: 'Показывать',
+        keyboardColor: 'Цвет',
+        mode_follow: 'Цвет как на корпусе',
+        mode_color: 'Один цвет',
+        mode_breathing: 'Дыхание',
+        mode_wave: 'Волна',
+        mode_spectrum: 'Смена цветов',
+        mode_stored: 'Как сохранено в клавиатуре',
+        mode_off: 'Выключена',
     },
 };
 const RU = GLib.get_language_names()[0].startsWith('ru');
@@ -163,12 +191,16 @@ function hsvToRgb(h, s, v) {
 
 // ---------- settings file ----------
 function sanitize(key, v) {
-    if (key === 'fans' || key === 'gpu' || key === 'sea') {
+    if (key === 'fans' || key === 'gpu' || key === 'sea' || key === 'color') {
         return Array.isArray(v) && v.length === 3 &&
             v.every(c => Number.isInteger(c) && c >= 0 && c <= 255) ? [...v] : undefined;
     }
     if (key === 'view')
         return VIEWS.includes(v) ? v : undefined;
+    if (key === 'mode')
+        return KEYBOARD_MODES.includes(v) ? v : undefined;
+    if (key === 'brightness')
+        return Number.isInteger(v) && v >= 0 && v <= 100 ? v : undefined;
     return undefined;
 }
 
@@ -589,6 +621,49 @@ function viewGroup(store) {
     return group;
 }
 
+function keyboardGroup(store) {
+    const group = new Adw.PreferencesGroup({title: T.keyboard, description: T.keyboardHint});
+    const reset = new Gtk.Button({label: T.reset, valign: Gtk.Align.CENTER, css_classes: ['flat']});
+    group.set_header_suffix(reset);
+
+    const mode = new Adw.ComboRow({
+        title: T.keyboardMode,
+        model: Gtk.StringList.new(KEYBOARD_MODES.map(m => T[`mode_${m}`])),
+        selected: KEYBOARD_MODES.indexOf(store.get('keyboard', 'mode')),
+    });
+    const color = colorRow(T.keyboardColor, store.get('keyboard', 'color'),
+        c => store.set('keyboard', 'color', c));
+    const brightness = new Adw.ActionRow({title: T.brightness});
+    const scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1);
+    scale.set({width_request: 220, valign: Gtk.Align.CENTER, draw_value: true, value_pos: Gtk.PositionType.LEFT});
+    scale.set_value(store.get('keyboard', 'brightness'));
+    scale.connect('value-changed', () => store.set('keyboard', 'brightness', Math.round(scale.get_value())));
+    brightness.add_suffix(scale);
+
+    // Only show as active what the chosen mode uses.
+    const update = () => {
+        const m = KEYBOARD_MODES[mode.selected];
+        color.row.sensitive = m === 'color' || m === 'breathing';
+        brightness.sensitive = m !== 'stored' && m !== 'off';
+    };
+    mode.connect('notify::selected', () => {
+        store.set('keyboard', 'mode', KEYBOARD_MODES[mode.selected] ?? 'follow');
+        update();
+    });
+    update();
+
+    reset.connect('clicked', () => {
+        const d = DEFAULTS.keyboard;
+        mode.selected = KEYBOARD_MODES.indexOf(d.mode);
+        color.setRgb(d.color);
+        scale.set_value(d.brightness);
+        store.reset('keyboard');
+    });
+    for (const row of [mode, color.row, brightness])
+        group.add(row);
+    return group;
+}
+
 function equalizerGroup() {
     const group = new Adw.PreferencesGroup({title: T.eq, description: T.eqHint});
     group.add(new Adw.ActionRow({title: T.gpu, subtitle: T.eqGpu, subtitle_lines: 0}));
@@ -599,12 +674,17 @@ function equalizerGroup() {
 // Shown in the window so it is clear which group changes the case right now.
 function readCurrentEffect(cancellable, callback) {
     const script = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'airglow-fx']);
+    readOutput([script, 'current'], cancellable, callback);
+}
+
+// Runs a command and passes its trimmed output on; null if it cannot be started.
+function readOutput(argv, cancellable, callback) {
     let proc;
     try {
-        proc = Gio.Subprocess.new([script, 'current'],
+        proc = Gio.Subprocess.new(argv,
             Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
     } catch (e) {
-        callback(null);                              // airglow-fx not installed
+        callback(null);                              // not installed
         return;
     }
     proc.communicate_utf8_async(null, cancellable, (p, res) => {
@@ -633,7 +713,9 @@ export default class AirglowPreferences extends ExtensionPreferences {
             palms: effectGroup(store, 'palms'),
             eq: equalizerGroup(),
         };
+        const keyboard = keyboardGroup(store);
         page.add(viewGroup(store));
+        page.add(keyboard);
         for (const g of Object.values(groups))
             page.add(g);
         window.add(page);
@@ -641,7 +723,14 @@ export default class AirglowPreferences extends ExtensionPreferences {
         // Mark the running effect, and re-check every 2 s while the window is open.
         const cancellable = new Gio.Cancellable();
         let shown;
-        const refresh = () => readCurrentEffect(cancellable, fx => {
+        const refresh = () => {
+            readCurrentEffect(cancellable, showEffect);
+            readOutput(['systemctl', '--user', 'is-active', 'airglow-keyboard.service'], cancellable,
+                state => {
+                    keyboard.description = state === 'active' ? T.keyboardHint : T.keyboardMissing;
+                });
+        };
+        const showEffect = fx => {
             if (fx === shown)
                 return;
             shown = fx;
@@ -649,7 +738,7 @@ export default class AirglowPreferences extends ExtensionPreferences {
                 g.title = id === fx ? `${T[id]} · ${T.onCase}` : T[id];
             const now = fx in groups ? `${T.nowOn}: ${T[fx]}.` : fx === 'off' ? `${T.nowOff}.` : '';
             page.description = now ? `${T.pageHint} ${now}` : T.pageHint;
-        });
+        };
         refresh();
         let timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
             refresh();

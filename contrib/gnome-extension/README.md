@@ -15,6 +15,8 @@ It is a thin front end: switching runs `~/.local/bin/airglow-fx`, and the state 
 
 **View** — **I look at the case: from the side / from the front.** From the side you see the left panels of the fans through the glass, from the front the right ones, which are the same boards turned 180°. Cats and the equalizer draw for the panel you see, so cats fall down and bars grow up either way.
 
+**Keyboard** — the backlight of a Razer Reclusa X Mini 65%: the same color as the case, one color, breathing, wave, color cycle, the lighting stored in the keyboard, or off; plus color and brightness. It needs `airglow-keyboard.service` from [../stopgap](../stopgap/README.md#keyboard-airglow-keyboard); without it the group says so.
+
 Then a group each for **Stars**, **Cats** and **Palms**:
 
 - **Fans and cooler** and **Graphics card** colors (palms: **Palm**, **Sea** and **Graphics card (sunset)**): a color wheel (hue around, saturation from the centre), a brightness slider, R / G / B fields, a HEX field (`#00FF5E` or `0, 255, 94`) and quick presets.

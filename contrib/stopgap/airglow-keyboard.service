@@ -1,0 +1,10 @@
+[Unit]
+Description=Airglow stopgap: keyboard backlight
+
+[Service]
+ExecStart=%h/.local/bin/airglow-keyboard run
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

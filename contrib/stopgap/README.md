@@ -15,11 +15,13 @@ They are bash wrappers with an embedded Python loop, started by systemd user ser
 | `airglow-palms.sh` | `~/.local/bin/` | "Palm beach" (vacation) effect: a palm sways over the sea, water rocks in the cooler, the graphics card glows like a sunset |
 | `airglow-eq.sh` | `~/.local/bin/` | "Music equalizer" effect: system audio → bars, spinners on the petals and the cooler, a steady light on the graphics card |
 | `airglow-fx` | `~/.local/bin/` | Effect switcher: `airglow-fx stars \| cats \| palms \| eq \| on \| off \| current \| status` |
+| `airglow-keyboard` | `~/.local/bin/` | Backlight of a Razer Reclusa X Mini 65%: follows the case color or shows its own |
 | `openrgb.service` | `~/.config/systemd/user/` | OpenRGB SDK server, localhost only; waits for the graphics card's I²C buses at login and stops the Flatpak app for real |
 | `airglow-stars.service` | `~/.config/systemd/user/` | Stars effect, `DARK=0.15` |
 | `airglow-cats.service` | `~/.config/systemd/user/` | Cats effect, green `COLOR=0,255,94`, `Conflicts=airglow-stars.service` |
 | `airglow-palms.service` | `~/.config/systemd/user/` | Palms effect, `Conflicts=` with stars, cats and the equalizer |
 | `airglow-eq.service` | `~/.config/systemd/user/` | Equalizer effect, `Conflicts=` with stars and cats |
+| `airglow-keyboard.service` | `~/.config/systemd/user/` | Runs `airglow-keyboard run`; independent of OpenRGB and of the effect services |
 
 Runtime: a Python venv in `~/.local/share/airglow/venv` with `openrgb-python==0.3.8` and `numpy` (same path as architecture §10). `numpy` is needed only by the equalizer (FFT).
 The venv is built on a Python managed by [uv](https://docs.astral.sh/uv/) (in `~/.local/share/uv/python`), not on the host `python3`: an image update or rollback that changes the host Python version no longer breaks it.
@@ -55,6 +57,15 @@ airglow-fx current   # prints the running effect, or "off"
 
 For a switch in GNOME's Quick Settings menu and a settings window for colors, see [../gnome-extension](../gnome-extension/).
 
+Optional, only for a Razer Reclusa X Mini 65% (USB `1532:02e3`):
+
+```bash
+cp airglow-keyboard ~/.local/bin/ && chmod +x ~/.local/bin/airglow-keyboard
+cp airglow-keyboard.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now airglow-keyboard.service
+```
+
 ## Live settings: view and colors
 
 The effects read their live settings from `~/.config/airglow/stopgap.json` (`$AIRGLOW_CONFIG` overrides the path): which side of the case you look at (cats and the equalizer), and the colors (stars, cats and palms). The GNOME extension's settings window writes this file; it can also be edited by hand:
@@ -64,7 +75,8 @@ The effects read their live settings from `~/.config/airglow/stopgap.json` (`$AI
   "general": {"view": "side"},
   "stars": {"fans": [0, 255, 94], "gpu": [0, 255, 94]},
   "cats":  {"fans": [0, 255, 94], "gpu": [255, 16, 120]},
-  "palms": {"fans": [0, 255, 94], "sea": [0, 140, 255], "gpu": [255, 110, 0]}
+  "palms": {"fans": [0, 255, 94], "sea": [0, 140, 255], "gpu": [255, 110, 0]},
+  "keyboard": {"mode": "follow", "color": [0, 255, 94], "brightness": 100}
 }
 ```
 
@@ -74,6 +86,9 @@ The effects read their live settings from `~/.config/airglow/stopgap.json` (`$AI
 | `fans` | Fans and cooler color, `[r, g, b]` 0..255; for palms: the palm |
 | `sea` | Palms only: the sea on the fans and the water in the cooler (environment: `SEA_COLOR`) |
 | `gpu` | Graphics card color, `[r, g, b]` 0..255; a steady light |
+| `keyboard.mode` | `follow` (default), `color`, `breathing`, `wave`, `spectrum`, `stored` or `off`, see [Keyboard](#keyboard-airglow-keyboard) |
+| `keyboard.color` | Color for `color` and `breathing`, `[r, g, b]` 0..255 |
+| `keyboard.brightness` | 0..100 %, for every mode except `stored` and `off` |
 
 - The effects check the file 4× per second and apply changes without a restart. Each applied change is logged, at most once a second: `Settings: fans #FF0000, GPU #0000FF` — watch it with `journalctl --user -f -u 'airglow-*'`.
 - A missing key falls back to the environment default (`COLOR`, `GPU_COLOR`); a broken file is ignored with one log line and the last good values stay.
@@ -145,6 +160,15 @@ Device and zones as reported by OpenRGB 1.1 (`--list`):
 - `--preview` draws panel, petals, cooler and graphics card in the terminal (truecolor) from live audio; `SOURCE=demo` uses a built-in 124 BPM test beat, so no audio and no OpenRGB are needed.
 - Light-to-sound latency is about 50–60 ms (capture buffer + analysis window).
 - On exit: `ON_EXIT=off`.
+
+### Keyboard (`airglow-keyboard`)
+
+- For the Razer Reclusa X Mini 65% (`1532:02e3`). OpenRGB 1.1 does not list it, so the script speaks Razer's protocol itself: 90-byte HID feature reports through `/dev/hidraw*`. Standard library only, no venv, no root, no kernel module. It needs read/write access to the keyboard's hidraw device, which the reference machine already gives.
+- `follow` shows the running effect's `fans` color as a steady light (light blue for the equalizer, whose colors are not a setting) and goes dark when the case lighting is off. It asks systemd once a second which effect runs.
+- `wave`, `spectrum` and `breathing` run inside the keyboard; the script only starts them. `stored` shows the lighting saved in the keyboard.
+- Commands are sent only when something changes, and again after a resume from sleep or a replug. Nothing is written to the keyboard's own memory: when the service stops, its stored lighting comes back.
+- From a terminal: `airglow-keyboard status`, `mode wave`, `color '#FF0000'`, `brightness 40`. The last three edit `stopgap.json`; the service applies them.
+- The whole keyboard shows one color; per-key lighting has not been explored.
 
 ### Known hardware effects
 
