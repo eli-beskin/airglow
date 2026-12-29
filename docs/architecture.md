@@ -20,7 +20,7 @@
 
 - Writing our own hardware drivers — OpenRGB already does this well.
 - Windows / macOS support.
-- Peripherals (keyboards, mice) — possible later, out of MVP scope.
+- Peripherals (keyboards, mice) — possible later, out of MVP scope. The stopgap already drives one keyboard over hidraw ([contrib/stopgap](../contrib/stopgap/README.md#keyboard-airglow-keyboard)).
 
 ## 2. System overview
 

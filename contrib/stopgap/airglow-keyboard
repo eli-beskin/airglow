@@ -1,0 +1,294 @@
+#!/usr/bin/python3
+"""airglow-keyboard — backlight of the Razer Reclusa X Mini 65% (USB 1532:02e3).
+
+  airglow-keyboard run                 drive the keyboard (what airglow-keyboard.service runs)
+  airglow-keyboard status              show the settings and what the keyboard reports
+  airglow-keyboard mode MODE           follow | color | breathing | wave | spectrum | stored | off
+  airglow-keyboard color '#FF0000'     one steady color (also 255,0,0)
+  airglow-keyboard brightness 40       0..100 %
+
+mode, color and brightness only edit the "keyboard" section of ~/.config/airglow/stopgap.json
+(the GNOME settings window writes the same section); the running service applies it.
+
+OpenRGB and OpenRazer do not know this keyboard, so we speak Razer's protocol ourselves:
+90-byte HID feature reports through /dev/hidraw*. Standard library only. Nothing is written
+to the keyboard's own memory: when the service stops, its stored lighting comes back.
+"""
+import fcntl
+import glob
+import json
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+CONFIG = os.path.expanduser(
+    os.environ.get("AIRGLOW_CONFIG")
+    or os.path.join(os.environ.get("XDG_CONFIG_HOME") or "~/.config", "airglow/stopgap.json"))
+
+MODES = ("follow", "color", "breathing", "wave", "spectrum", "stored", "off")
+DEFAULTS = {"mode": "follow", "color": [0, 255, 94], "brightness": 100}
+# follow: the running effect's "fans" color; these are the defaults of the effect scripts.
+# The equalizer has no color setting: the first color of its spinner.
+EFFECT_COLORS = {"stars": [0, 255, 94], "cats": [0, 255, 94], "palms": [0, 255, 94],
+                 "eq": [0, 200, 255]}
+
+HID_ID = "1532:02E3"
+INTERFACE = ":1.2/"            # the USB interface that carries the 90-byte feature report
+TEMPORARY, STORED = 0, 1       # storage: until power-off / the keyboard's own memory
+BACKLIGHT = 5                  # LED id
+STATIC, BREATHING, SPECTRUM, WAVE = 1, 2, 3, 4
+
+
+class Keyboard:
+    def __init__(self):
+        self.path = self.find()
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CLOEXEC)
+
+    @staticmethod
+    def find():
+        for node in glob.glob("/sys/class/hidraw/*"):
+            real = os.path.realpath(node + "/device") + "/"
+            if HID_ID in real.upper() and INTERFACE in real:
+                return "/dev/" + os.path.basename(node)
+        raise OSError("keyboard not found")
+
+    def close(self):
+        os.close(self.fd)
+
+    def unplugged(self):
+        """An unplugged hidraw device reports an error/hang-up condition."""
+        p = select.poll()
+        p.register(self.fd, 0)
+        return bool(p.poll(0))
+
+    @staticmethod
+    def _ioctl(nr, size):          # HIDIOCSFEATURE = 6, HIDIOCGFEATURE = 7
+        return (3 << 30) | (size << 16) | (ord("H") << 8) | nr
+
+    def command(self, cmd, args):
+        """Send a command of class 0x0F (lighting); return the reply's arguments."""
+        r = bytearray(90)
+        r[1], r[5], r[6], r[7] = 0x1F, len(args), 0x0F, cmd
+        r[8:8 + len(args)] = bytes(args)
+        for b in r[2:88]:
+            r[88] ^= b
+        fcntl.ioctl(self.fd, self._ioctl(6, 91), b"\0" + bytes(r))     # report id 0 first
+        for _ in range(10):
+            time.sleep(0.01)
+            buf = bytearray(91)
+            fcntl.ioctl(self.fd, self._ioctl(7, 91), buf)
+            reply = buf[1:]
+            if reply[0] in (0, 1) or (reply[6], reply[7]) != (0x0F, cmd):
+                continue                                               # not ready yet
+            if reply[0] == 2:
+                return reply[8:88]
+            break
+        raise OSError(f"keyboard refused command {cmd:#04x} (status {reply[0]:#04x})")
+
+    def effect(self, storage):
+        """The effect's arguments: id, 2 parameters, number of colors, colors."""
+        a = self.command(0x82, [storage, BACKLIGHT] + [0] * 10)[2:12]
+        return list(a[:4 + 3 * min(2, a[3])])
+
+    def set_effect(self, effect):
+        # 6 arguments without colors, 9 with one, 12 with two
+        self.command(0x02, [TEMPORARY, BACKLIGHT] + effect)
+
+    def brightness(self, storage):
+        return self.command(0x84, [storage, BACKLIGHT, 0])[2]
+
+    def set_brightness(self, value):
+        self.command(0x04, [TEMPORARY, BACKLIGHT, value])
+
+    def restore(self):
+        self.set_effect(self.effect(STORED))
+        self.set_brightness(self.brightness(STORED))
+
+
+# ---------- settings ----------
+def load():
+    """The whole stopgap.json; {} if there is no file. ValueError if it is broken."""
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    return data
+
+
+def section(data, name):
+    s = data.get(name)
+    return s if isinstance(s, dict) else {}
+
+
+def rgb(value, fallback):
+    ok = (isinstance(value, list) and len(value) == 3
+          and all(type(c) is int and 0 <= c <= 255 for c in value))
+    return value if ok else fallback
+
+
+def settings(data):
+    s = section(data, "keyboard")
+    mode, level = s.get("mode"), s.get("brightness")
+    return {
+        "mode": mode if mode in MODES else DEFAULTS["mode"],
+        "color": rgb(s.get("color"), DEFAULTS["color"]),
+        "brightness": level if type(level) is int and 0 <= level <= 100 else DEFAULTS["brightness"],
+    }
+
+
+def save(**changes):
+    data = load()
+    data["keyboard"] = {**section(data, "keyboard"), **changes}
+    folder = os.path.dirname(CONFIG)
+    os.makedirs(folder, exist_ok=True)
+    # temp file + rename: readers never see a half-written file
+    with tempfile.NamedTemporaryFile("w", dir=folder, delete=False, encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.chmod(f.name, 0o644)
+    os.replace(f.name, CONFIG)
+
+
+# ---------- what to show ----------
+def running_effect():
+    """stars | cats | palms | eq, or None when the case lighting is off."""
+    names = list(EFFECT_COLORS)
+    out = subprocess.run(["systemctl", "--user", "is-active", *(f"airglow-{n}.service" for n in names)],
+                         capture_output=True, text=True).stdout.split()
+    return next((n for n, state in zip(names, out)
+                 if state in ("active", "activating", "reloading")), None)
+
+
+def wanted(data, fx):
+    """(effect arguments, brightness 0..255); None = the keyboard's stored lighting."""
+    s = settings(data)
+    mode, color = s["mode"], s["color"]
+    level = round(s["brightness"] * 255 / 100)
+    if mode == "stored":
+        return None
+    if mode == "follow":
+        if fx is None:
+            mode = "off"
+        else:
+            color = rgb(section(data, fx).get("fans"), EFFECT_COLORS[fx])
+    if mode == "off":
+        return [STATIC, 0, 0, 1, 0, 0, 0], 0
+    if mode == "breathing":
+        return [BREATHING, 1, 0, 1, *color], level
+    if mode == "wave":
+        return [WAVE, 1, 0x28, 0], level
+    if mode == "spectrum":
+        return [SPECTRUM, 0, 0, 0], level
+    return [STATIC, 0, 0, 1, *color], level
+
+
+def run():
+    stop = []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.append(1))
+
+    kb, shown, data, error = None, "nothing yet", {}, None
+    fx, seen, next_fx, last_wall = None, None, 0.0, time.time()
+
+    def complain(text):            # each problem is logged once, not on every retry
+        nonlocal error
+        if text != error:
+            print(text, file=sys.stderr, flush=True)
+        error = text
+
+    while not stop:
+        now, wall = time.monotonic(), time.time()
+        if wall - last_wall > 5:                  # resumed from sleep: send everything again
+            shown = "nothing yet"
+        last_wall = wall
+        problem = None
+        try:
+            data = load()
+        except (OSError, ValueError) as e:        # keep the last good settings
+            problem = f"Ignoring {CONFIG}: {e}"
+        if now >= next_fx and settings(data)["mode"] == "follow":
+            state = running_effect()
+            # Between two effects none is running for a moment: believe "off" the second time.
+            if state is not None or seen is None:
+                fx = state
+            seen, next_fx = state, now + 1.0
+        try:
+            if kb is not None and kb.unplugged():
+                raise OSError("unplugged")
+            if kb is None:
+                kb = Keyboard()
+                shown = "nothing yet"
+                print(f"Keyboard on {kb.path}.", flush=True)
+            want = wanted(data, fx)
+            if want != shown:
+                if want is None:
+                    kb.restore()
+                else:
+                    kb.set_effect(want[0])
+                    kb.set_brightness(want[1])
+                shown = want
+                mode = settings(data)["mode"]
+                print(f"Showing: {mode}" + (f" ({fx or 'off'})" if mode == "follow" else ""), flush=True)
+        except OSError as e:
+            problem = f"Keyboard: {e}; retrying."
+            if kb is not None:
+                kb.close()
+                kb = None
+        if problem:
+            complain(problem)
+        else:
+            error = None
+        time.sleep(0.25 if kb else 2)
+
+    if kb is not None:
+        try:
+            kb.restore()
+        except OSError as e:
+            print(f"Keyboard: {e}", file=sys.stderr)
+    print("Stopped.")
+
+
+def parse_color(text):
+    m = re.fullmatch(r"#?([0-9a-fA-F]{6})", text)
+    if m:
+        return list(bytes.fromhex(m[1]))
+    parts = text.split(",")
+    if len(parts) == 3 and all(p.strip().isdecimal() and int(p) <= 255 for p in parts):
+        return [int(p) for p in parts]
+    raise ValueError(f"not a color: {text}")
+
+
+def main(argv):
+    if argv == ["run"]:
+        run()
+    elif argv == ["status"]:
+        print("Settings:", json.dumps(settings(load())))
+        kb = Keyboard()
+        for name, storage in (("Now", TEMPORARY), ("Stored", STORED)):
+            print(f"{name}: effect {kb.effect(storage)}, brightness {kb.brightness(storage)}/255")
+        kb.close()
+    elif len(argv) == 2 and argv[0] == "mode" and argv[1] in MODES:
+        save(mode=argv[1])
+    elif len(argv) == 2 and argv[0] == "color":
+        save(mode="color", color=parse_color(argv[1]))
+    elif len(argv) == 2 and argv[0] == "brightness" and argv[1].isdecimal() and int(argv[1]) <= 100:
+        save(brightness=int(argv[1]))
+    else:
+        print(__doc__, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError) as e:
+        sys.exit(f"airglow-keyboard: {e}")
