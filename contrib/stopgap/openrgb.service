@@ -6,6 +6,10 @@ Description=OpenRGB SDK server (localhost only)
 # a leftover instance keeps port 6742 and every new start fails. Clear it first ("-" = no
 # instance is fine) and stop it explicitly.
 ExecStartPre=-/usr/bin/flatpak kill org.openrgb.OpenRGB
+# At login this unit can start before logind grants access to the lighting controller (udev
+# "uaccess"). OpenRGB scans devices only once, so wait up to 10 s until the ASUS AURA
+# controller (0b05:19af) is writable; after that start anyway ("-").
+ExecStartPre=-/usr/bin/timeout 10 /bin/sh -c 'until [ -w "/dev/$$(grep -l 0B05:000019AF /sys/class/hidraw/*/device/uevent | cut -d/ -f5)" ]; do sleep 0.2; done'
 ExecStart=/usr/bin/flatpak run org.openrgb.OpenRGB --server --server-host 127.0.0.1
 ExecStop=-/usr/bin/flatpak kill org.openrgb.OpenRGB
 Restart=on-failure
