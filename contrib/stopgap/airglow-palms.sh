@@ -3,8 +3,7 @@
 # A palm tree sways in the wind on the fan dot panels (3 cols × 13 rows): the trunk bends,
 # the fronds flutter, gusts come now and then and once in a while a coconut drops into
 # the sea. The sea rolls along the bottom rows with sun glints on the water. The cooler
-# ring is a porthole with sea water rocking in it (or the sun). The graphics card glows
-# like a sunset.
+# ring is a porthole with sea water rocking in it (or the sun).
 #
 # Colors are read live from ~/.config/airglow/stopgap.json
 # (section "palms"), which the GNOME extension's settings window writes. Without that
@@ -12,7 +11,7 @@
 #
 # Usage:
 #   ./airglow-palms.sh            run the effect (Ctrl+C to stop)
-#   ./airglow-palms.sh --preview  draw the panel, the cooler and the GPU in the terminal, no OpenRGB needed
+#   ./airglow-palms.sh --preview  draw the panel and the cooler in the terminal, no OpenRGB needed
 #   ./airglow-palms.sh --list     show OpenRGB devices and zones, then exit
 #
 # Settings can be overridden from the environment, e.g.:
@@ -25,9 +24,7 @@ set -euo pipefail
                               # | front = through the front panel (right panels face you)  (stopgap.json: "general": "view")
 : "${COLOR:=0,255,94}"        # palm R,G,B, green                 (stopgap.json: "fans")
 : "${SEA_COLOR:=0,140,255}"   # sea R,G,B, blue                   (stopgap.json: "sea")
-: "${GPU:=on}"                # on = also drive the graphics card | off = leave it alone
-: "${GPU_COLOR:=255,110,0}"   # GPU R,G,B, sunset orange          (stopgap.json: "gpu")
-: "${GPU_FPS:=12}"            # max GPU updates per second (it sits on a slow I²C bus)
+: "${SUN_COLOR:=255,110,0}"   # sun R,G,B, sunset orange, for COOLER=sun
 : "${AIRGLOW_CONFIG:=${XDG_CONFIG_HOME:-$HOME/.config}/airglow/stopgap.json}"
 : "${WIND:=0.45}"             # how far the crown sways, in panel columns (0 = calm)
 : "${GUST:=0.5}"              # extra lean during a gust, in columns
@@ -44,7 +41,7 @@ set -euo pipefail
 : "${COCONUT_MIN:=25}"        # seconds between coconuts (random between MIN and MAX)
 : "${COCONUT_MAX:=60}"
 : "${COOLER:=sea}"            # sea = water rocking in a porthole (sea color) | sun = rotating rays
-                              # in the GPU color | off = black
+                              # in SUN_COLOR | off = black
 : "${PEAK:=1.0}"              # max brightness 0..1
 : "${FPS:=30}"
 : "${GAMMA:=2.2}"
@@ -89,7 +86,7 @@ if [[ "$MODE" != "--preview" ]] && ! (exec 3<>"/dev/tcp/$OPENRGB_HOST/$OPENRGB_P
     exit 1
 fi
 
-export COLOR SEA_COLOR GPU GPU_COLOR GPU_FPS AIRGLOW_CONFIG VIEW \
+export COLOR SEA_COLOR SUN_COLOR AIRGLOW_CONFIG VIEW \
        WIND GUST GUST_MIN GUST_MAX FLUTTER BEND TRUNK SEA_BASE SEA_AMP WAVE_HZ GLINTS \
        COCONUT COCONUT_MIN COCONUT_MAX COOLER PEAK FPS GAMMA ON_EXIT \
        DEVICE_MATCH COOLER_ZONE COOLER_LEDS HUB_ZONE HUB_LEDS EMPTY_ZONE \
@@ -97,9 +94,9 @@ export COLOR SEA_COLOR GPU GPU_COLOR GPU_FPS AIRGLOW_CONFIG VIEW \
 export AIRGLOW_MODE="$MODE"
 
 exec "$PY" - <<'PYEOF'
-import copy, json, math, os, random, signal, sys, time
+import json, math, os, random, signal, sys, time
 from openrgb import OpenRGBClient
-from openrgb.utils import RGBColor, DeviceType, ModeFlags
+from openrgb.utils import RGBColor, DeviceType
 
 E = os.environ
 MODE = E["AIRGLOW_MODE"]
@@ -181,161 +178,11 @@ class LiveConfig:
         return True
 
 
-class GpuLight:
-    """The graphics card's light: one steady color, no blinking. Every write to the card goes
-    over its I²C bus inside the NVIDIA driver; on the reference machine that cost ~30 ms of
-    CPU per write and made GNOME drop frames while blinking (12 writes/s). So the card is
-    written only when its color changes."""
-
-    def __init__(self):
-        self.color = (0, 0, 0)
-
-    def configure(self, color):
-        self.color = color
-
-    def rgb(self, level=1.0):
-        k = max(0.0, min(1.0, level)) ** GAMMA
-        return RGBColor(*(round(c * k) for c in self.color))
-
-
-def direct_mode(dev):
-    """The device's Direct mode, ready for set_mode().
-
-    openrgb-python 0.3.8 validates a mode before sending it, and some drivers report a
-    Direct mode whose own speed or brightness is outside its min..max (the Palit RTX 3080
-    does: "Mode validation failed. Required values invalid or not present"). Its
-    force=True path is broken in 0.3.8, so we send a copy with the values pulled into
-    range instead: brightness at its maximum, speed at its minimum."""
-    mode = next((m for m in dev.modes if m.name.lower() == "direct"), None)
-    if mode is None:
-        raise ValueError("no Direct mode")
-    m = copy.copy(mode)
-
-    def fit(value, lo, hi, prefer):
-        if lo is None or hi is None:
-            return value
-        if value is None or not min(lo, hi) <= value <= max(lo, hi):
-            return prefer
-        return value
-
-    if ModeFlags.HAS_SPEED in m.flags:
-        m.speed = fit(m.speed, m.speed_min, m.speed_max, m.speed_min)
-    else:
-        m.speed = m.speed_min = m.speed_max = None
-    if ModeFlags.HAS_BRIGHTNESS in m.flags:
-        top = None if m.brightness_min is None or m.brightness_max is None \
-            else max(m.brightness_min, m.brightness_max)
-        m.brightness = fit(m.brightness, m.brightness_min, m.brightness_max, top)
-    else:
-        m.brightness = m.brightness_min = m.brightness_max = None
-    if ModeFlags.HAS_MODE_SPECIFIC_COLOR in m.flags:
-        colors = list(m.colors or [])
-        lo = m.colors_min or 0
-        hi = m.colors_max if m.colors_max is not None else max(lo, len(colors))
-        m.colors = colors[:hi] + [RGBColor(0, 0, 0)] * max(0, lo - len(colors))
-    else:
-        m.colors = m.colors_min = m.colors_max = None
-    return m
-
-
-class GpuOut:
-    """The graphics card as a separate OpenRGB device: Direct mode, one color for all its
-    LEDs, at most GPU_FPS writes per second and only when the color changed."""
-
-    LOOK_EVERY, LOOK_FOR = 3.0, 120.0     # seconds: how often / how long to look for a missing card
-
-    def __init__(self, enabled, fps):
-        self.enabled, self.dt = enabled, 1.0 / max(1.0, fps)
-        self.dev, self.last, self.next_t = None, None, 0.0
-        self.extra, self.look_until, self.next_look = None, 0.0, 0.0
-
-    @staticmethod
-    def _find(client):
-        return next((d for d in client.devices if d.type == DeviceType.GPU and d.leds), None)
-
-    def attach(self, client):
-        self.close_extra()
-        self.dev, self.last = None, None
-        if not self.enabled:
-            return
-        gpu = self._find(client)
-        if gpu is None:
-            self.look_until = time.monotonic() + self.LOOK_FOR
-            self.next_look = time.monotonic() + self.LOOK_EVERY
-            print("No graphics card in OpenRGB yet; lighting the case and looking again "
-                  f"for {self.LOOK_FOR:.0f} s.", file=sys.stderr, flush=True)
-            return
-        self._drive(gpu)
-
-    def _drive(self, gpu):
-        """Direct mode on the card; True if it can be driven."""
-        try:
-            gpu.set_mode(direct_mode(gpu))
-        except Exception as e:  # noqa: BLE001 — no Direct mode, or the card refused
-            m = next((m for m in gpu.modes if m.name.lower() == "direct"), None)
-            detail = "" if m is None else (
-                f"; Direct mode: flags={int(m.flags)} speed={m.speed} [{m.speed_min}..{m.speed_max}]"
-                f" brightness={m.brightness} [{m.brightness_min}..{m.brightness_max}]"
-                f" colors={len(m.colors or [])} [{m.colors_min}..{m.colors_max}]")
-            print(f"Cannot drive '{gpu.name}' ({e}{detail}); lighting the case only.",
-                  file=sys.stderr, flush=True)
-            return False
-        self.dev = gpu
-        return True
-
-    def look_again(self, now):
-        """OpenRGB scans for devices once, when it starts, and may list the card later than the
-        board — or not at all, if the card's I²C buses were not ready yet. While the card is
-        missing, ask again every few seconds for a while after each connect, over a second
-        connection that then drives the card, so the case animation is not interrupted."""
-        if not self.enabled or self.dev is not None or not self.next_look <= now < self.look_until:
-            return
-        self.next_look = now + self.LOOK_EVERY
-        try:
-            c = OpenRGBClient(E["OPENRGB_HOST"], int(E["OPENRGB_PORT"]), "airglow-gpu")
-        except Exception:  # noqa: BLE001 — OpenRGB busy or restarting: try again later
-            return
-        gpu = self._find(c)
-        if gpu is not None:
-            self.look_until = 0.0                 # found: stop looking, whatever _drive says
-            if self._drive(gpu):
-                self.extra = c
-                print(f"Found '{gpu.name}' in OpenRGB; driving it now.", flush=True)
-                return
-        try:
-            c.disconnect()
-        except Exception:  # noqa: BLE001
-            pass
-        if gpu is None and self.next_look >= self.look_until:
-            print("Still no graphics card in OpenRGB; lighting the case only. "
-                  "Restarting OpenRGB usually helps: systemctl --user restart openrgb.service",
-                  file=sys.stderr, flush=True)
-
-    def close_extra(self):
-        if self.extra is not None:
-            try:
-                self.extra.disconnect()
-            except Exception:  # noqa: BLE001
-                pass
-            self.extra = None
-
-    def push(self, color, now):
-        if self.dev is None or now < self.next_t or color == self.last:
-            return
-        self.dev.set_colors([color] * len(self.dev.leds), fast=True)
-        self.last, self.next_t = color, now + self.dt
-
-    def fill(self, color):
-        if self.dev is not None:
-            self.dev.set_colors([color] * len(self.dev.leds), fast=True)
-
-
 cfg = LiveConfig(os.path.expanduser(E["AIRGLOW_CONFIG"]), SECTION, {
-    "fans": E["COLOR"], "sea": E["SEA_COLOR"], "gpu": E["GPU_COLOR"]})
+    "fans": E["COLOR"], "sea": E["SEA_COLOR"]})
 FAN = rgb3(E["COLOR"], (0, 255, 94))
 SEA = rgb3(E["SEA_COLOR"], (0, 140, 255))
-gpu_light = GpuLight()
-gpu = GpuOut(E["GPU"] == "on", float(E["GPU_FPS"]))
+SUN = rgb3(E["SUN_COLOR"], (255, 110, 0))
 
 
 def apply_config():
@@ -343,12 +190,11 @@ def apply_config():
     v, d = cfg.values, cfg.defaults
     FAN = rgb3(v["fans"], rgb3(d["fans"], FAN))
     SEA = rgb3(v["sea"], rgb3(d["sea"], SEA))
-    gpu_light.configure(rgb3(v["gpu"], rgb3(d["gpu"], FAN)))
 
 
 def settings_line():
     hx = lambda c: "#%02X%02X%02X" % tuple(c)
-    return f"Settings: palm {hx(FAN)}, sea {hx(SEA)}, GPU {hx(gpu_light.color)}"
+    return f"Settings: palm {hx(FAN)}, sea {hx(SEA)}"
 
 
 cfg.poll(0.0)
@@ -372,13 +218,12 @@ apply_view()
 
 
 def mix(palm, sea, sun=0.0):
-    """Two light layers on one LED: palm color + sea color (+ GPU color for the sun),
+    """Two light layers on one LED: palm color + sea color (+ sun color for COOLER=sun),
     each gamma-corrected, added and clipped."""
     kp = max(0.0, min(1.0, palm)) ** GAMMA
     ks = max(0.0, min(1.0, sea)) ** GAMMA
     ku = max(0.0, min(1.0, sun)) ** GAMMA
-    sc = gpu_light.color
-    return RGBColor(*(min(255, round(FAN[i] * kp + SEA[i] * ks + sc[i] * ku)) for i in range(3)))
+    return RGBColor(*(min(255, round(FAN[i] * kp + SEA[i] * ks + SUN[i] * ku)) for i in range(3)))
 
 
 def panel_index(row, col_from_left):
@@ -581,7 +426,7 @@ def hub_colors():
 def cooler_colors():
     """Cooler ring, idx 0 = 3 o'clock, clockwise.
     sea: a porthole — water in the lower part, its surface tilting with the wind and bobbing
-         with the waves; sun: slowly turning rays in the GPU color."""
+         with the waves; sun: slowly turning rays in SUN_COLOR."""
     n = SIZES[COOL]
     t = beach.t
     out = []
@@ -625,10 +470,7 @@ if MODE == "--preview":
                 lines.append("    |" + "".join(term(hub[panel_index(r, c)]) for c in range(COLS)) + "|")
             ring = cooler_colors()
             lines += ["", "  cooler 3→ " + " ".join(term(c, "●") for c in ring)]
-            g = gpu_light.rgb()
-            rate = "steady"
-            lines += [f"  GPU       {term(g, '██████')}  {rate}",
-                      f"  wind {beach.lean:+.2f}  gust {beach.gust:.2f}"
+            lines += [f"  wind {beach.lean:+.2f}  gust {beach.gust:.2f}"
                       + ("  coconut!" if beach.coconut or beach.splash else "")]
             sys.stdout.write("\033[H\033[J" + "\n".join(lines) + "\n")
             sys.stdout.flush()
@@ -656,7 +498,6 @@ def connect():
     if resized:
         dev.update()
     dev.set_mode("direct")          # resets Aura to black -> full frame must follow at once
-    gpu.attach(client)              # same rule for the GPU: its first color follows at once
     return client, dev
 
 
@@ -696,8 +537,7 @@ def build_frame():
 last, last_wall = None, time.time()
 prev = next_t = time.monotonic()
 log_due, next_log = True, 0.0
-where = f"'{dev.name}'" + (f" and '{gpu.dev.name}'" if gpu.dev else "")
-print(f"Palm beach on {where}. Ctrl+C to stop.", flush=True)
+print(f"Palm beach on '{dev.name}'. Ctrl+C to stop.", flush=True)
 while running:
     try:
         wall = time.time()
@@ -722,8 +562,6 @@ while running:
         if frame != last:
             dev.set_colors(frame, fast=True)
             last = frame
-        gpu.push(gpu_light.rgb(), now)
-        gpu.look_again(now)
     except (ConnectionError, OSError, BrokenPipeError) as e:
         print(f"OpenRGB connection lost ({e}); retrying in 3 s…", file=sys.stderr, flush=True)
         time.sleep(3)
@@ -745,9 +583,7 @@ try:
         fill = mix(1.0, 0.0) if ON_EXIT == "static" else off_c
         dev.set_colors([fill if z.name in (HUB, COOL) else off_c
                         for z in dev.zones for _ in z.leds], fast=True)
-        gpu.fill(gpu_light.rgb(1.0) if ON_EXIT == "static" else off_c)
     client.disconnect()
-    gpu.close_extra()
 except Exception:
     pass
 print("Stopped.")

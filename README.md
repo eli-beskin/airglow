@@ -4,7 +4,7 @@
 
 > 🚧 **Status: early development.** Hardware discovery and architecture are done; the main code is starting now. Until then, the reference machine runs [stopgap effects](contrib/stopgap/) built from the same findings.
 
-Airglow turns the lights inside your PC case into one canvas. Instead of setting colors device by device, you calibrate where every LED physically is — and effects flow across the whole case the way you see it: from the CPU cooler through the fans to the graphics card.
+Airglow turns the lights inside your PC case into one canvas. Instead of setting colors device by device, you calibrate where every LED physically is — and effects flow across the whole case the way you see it: from the CPU cooler to the case fans.
 
 Later, Airglow will also control case fans — including curves driven by **GPU temperature**, which the BIOS cannot see — with a hardware-level failsafe.
 
@@ -57,7 +57,6 @@ Developed and tested on:
 - ASUS PRIME B660-PLUS D4 (ASUS Aura USB, 3 ARGB headers; Nuvoton NCT6798 fan controller)
 - Arctic Freezer 36 A-RGB
 - DeepCool CG580 4F case with 4 built-in ARGB fans
-- Palit GeForce RTX 3080 LHR
 - Borshevik (Fedora Atomic / Universal Blue based), GNOME on Wayland
 
 ## License

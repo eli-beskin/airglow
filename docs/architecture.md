@@ -171,7 +171,7 @@ Header 3 → DeepCool CG580 4F case hub, 39 LED
            idx 0–7 also drive 8 blade "petal" sectors, idx 0 = 12 o'clock, clockwise
            → increasing idx: panel dots orbit counter-clockwise, petals clockwise
 
-GPU      → Palit GeForce RTX 3080 LHR, 1 LED (3 light points), Direct mode ✓
+GPU      → no controllable lighting (until December 2026: Palit GeForce RTX 3080 LHR, 1 LED)
 
 Layout (side view): rear fan top-left, CPU cooler center, GPU below the cooler,
                     3 side fans in a vertical column on the right
@@ -194,7 +194,7 @@ Consequences: identical fans behind a parallel hub always show the same pattern;
 
 Until `airglowd` exists, the reference machine runs temporary effects: `airglow-stars.sh` (starry sky) and `airglow-cats.sh` (falling cats), each a bash wrapper with an embedded Python loop, started by systemd user units (`openrgb.service`, `airglow-stars.service`, `airglow-cats.service` with `Conflicts=`) and switched by `airglow-fx stars | cats | status`. They validated in practice: headless OpenRGB as a user service, full frame after `set_mode`, reconnect after sleep and on connection loss, gamma 2.2, sending only changed frames, the panel and ring mappings above. The real daemon replaces them; their effect loops are the seed of the effects engine (§8).
 
-Later additions (`contrib/gnome-extension`): a Quick Settings toggle, and a settings window for fan and graphics card colors. The window and the effects share settings through a plain JSON file (`~/.config/airglow/stopgap.json`) that the effects poll — a stopgap stand-in for profiles served by `airglowd` over D-Bus. The effects now also drive the graphics card as a second OpenRGB device, as a steady light only: each write goes over the card's I²C bus inside the NVIDIA driver (~30 ms of CPU), and blinking at 12 writes per second made GNOME drop frames. Lesson for the daemon: rate-limit per device by bus cost, and treat I²C GPU lighting as near-static. A `view` setting (side glass / front panel) picks which fan panel the cats and the equalizer draw for: a first, hard-coded taste of the viewpoint idea from §6.
+Later additions (`contrib/gnome-extension`): a Quick Settings toggle, and a settings window for fan and keyboard colors. The window and the effects share settings through a plain JSON file (`~/.config/airglow/stopgap.json`) that the effects poll — a stopgap stand-in for profiles served by `airglowd` over D-Bus. Until December 2026 the effects also drove the graphics card (an RTX 3080) as a second OpenRGB device; that was removed when a card without lighting replaced it. Each write went over the card's I²C bus inside the NVIDIA driver (~30 ms of CPU), and blinking at 12 writes per second made GNOME drop frames. Lesson for the daemon: rate-limit per device by bus cost, and treat I²C GPU lighting as near-static. A `view` setting (side glass / front panel) picks which fan panel the cats and the equalizer draw for: a first, hard-coded taste of the viewpoint idea from §6.
 
 ## 13. Prior art & positioning
 
@@ -234,7 +234,6 @@ Later additions (`contrib/gnome-extension`): a Quick Settings toggle, and a sett
 - ~~`openrgb-python` or our own protocol-6 client~~ — **resolved:** start with `openrgb-python` behind the `Backend` adapter; own client stays a fallback if high-FPS streaming hits bugs.
 - A zone in OpenRGB is not always real hardware (e.g. unpopulated "Aura Mainboard"). The user must be able to mark zones as empty/excluded.
 - SignalRGB component format: is it documented and licensed for reuse? An importer could give access to a large library.
-- Real update rate of the GPU over I²C.
 - Maximum LEDs per ARGB header on the ASUS Aura USB controller.
 - Mapping of PWM channels to board headers (CPU_FAN, CPU_OPT, CHA_FAN…, AIO_PUMP) — confirm in BIOS.
 - Is the case hub's PWM input connected to any header? Rewire so that rear and side fans are separate channels?

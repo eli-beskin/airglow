@@ -3,7 +3,7 @@
 // What it does
 //   • the tile turns the lighting on (last used effect) or off;
 //   • the arrow opens a menu: Stars / Cats / Palms / Equalizer / Colors… / Turn off;
-//   • "Colors…" opens the settings window (prefs.js): fan and GPU colors.
+//   • "Colors…" opens the settings window (prefs.js): fan and keyboard colors.
 //
 // How it works
 //   • Switching runs ~/.local/bin/airglow-fx (contrib/stopgap), so the logic lives

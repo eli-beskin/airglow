@@ -4,9 +4,8 @@
 // What it sets:
 //   • which side of the case you look at (side glass or front panel), so the fan strip
 //     animations of cats and the equalizer face you;
-//   • per effect (stars, cats, palms): fans + cooler color (palms: palm and sea colors),
-//     graphics card color — a color wheel, brightness, R/G/B, HEX, presets. The graphics
-//     card glows steadily: blinking it made GNOME drop frames (see the stopgap README).
+//   • per effect (stars, cats, palms): fans + cooler color (palms: palm and sea colors) —
+//     a color wheel, brightness, R/G/B, HEX, presets;
 //   • the keyboard backlight (airglow-keyboard.service): what it shows, color, brightness.
 // The equalizer picks its colors from the music, so it only gets a short description.
 //
@@ -34,20 +33,20 @@ const SAVE_DELAY_MS = 150;
 // and in contrib/stopgap/airglow-keyboard.
 const DEFAULTS = {
     general: {view: 'side'},
-    stars: {fans: [0, 255, 94], gpu: [0, 255, 94]},
-    cats: {fans: [0, 255, 94], gpu: [255, 16, 120]},
-    palms: {fans: [0, 255, 94], sea: [0, 140, 255], gpu: [255, 110, 0]},
+    stars: {fans: [0, 255, 94]},
+    cats: {fans: [0, 255, 94]},
+    palms: {fans: [0, 255, 94], sea: [0, 140, 255]},
     keyboard: {mode: 'follow', color: [0, 255, 94], brightness: 100},
 };
 // Color rows of each effect group, top to bottom, with their labels (keys into T).
 const COLOR_ROWS = {
-    stars: [['fans', 'fans'], ['gpu', 'gpu']],
-    cats: [['fans', 'fans'], ['gpu', 'gpu']],
-    palms: [['fans', 'palm'], ['sea', 'sea'], ['gpu', 'sunset']],
+    stars: [['fans', 'fans']],
+    cats: [['fans', 'fans']],
+    palms: [['fans', 'palm'], ['sea', 'sea']],
 };
 const SECTIONS = Object.keys(DEFAULTS);
-// GPU blinking was removed; its old keys are dropped when saving.
-const RETIRED_KEYS = ['gpu_blink_hz', 'gpu_smooth'];
+// Graphics card lighting was removed; its old keys are dropped when saving.
+const RETIRED_KEYS = ['gpu', 'gpu_blink_hz', 'gpu_smooth'];
 const VIEWS = ['side', 'front'];
 const KEYBOARD_MODES = ['follow', 'color', 'breathing', 'wave', 'spectrum', 'stored', 'off'];
 
@@ -70,19 +69,16 @@ const STRINGS = {
         viewSide: 'From the side',
         viewFront: 'From the front',
         stars: 'Stars',
-        starsHint: 'Starry sky on the fans and the cooler; the graphics card glows in its own color.',
+        starsHint: 'Starry sky on the fans and the cooler.',
         cats: 'Cats',
-        catsHint: 'Falling cats on the fans; the graphics card glows in its own color.',
+        catsHint: 'Falling cats on the fans.',
         palms: 'Palms',
-        palmsHint: 'Vacation: a palm sways in the wind over the sea, now and then a coconut falls; water rocks in the cooler, the graphics card glows like a sunset.',
+        palmsHint: 'Vacation: a palm sways in the wind over the sea, now and then a coconut falls; water rocks in the cooler.',
         palm: 'Palm (fans)',
         sea: 'Sea (fans and cooler)',
-        sunset: 'Graphics card (sunset)',
         eq: 'Equalizer',
         eqHint: 'Colors follow the music — nothing to set here.',
-        eqGpu: 'Glows steadily in light blue, the first color of the blade spinner.',
         fans: 'Fans and cooler',
-        gpu: 'Graphics card',
         reset: 'Reset',
         pick: 'Pick a color',
         brightness: 'Brightness',
@@ -111,19 +107,16 @@ const STRINGS = {
         viewSide: 'Сбоку',
         viewFront: 'Спереди',
         stars: 'Звёзды',
-        starsHint: 'Звёздное небо на вентиляторах и кулере, видеокарта светится своим цветом.',
+        starsHint: 'Звёздное небо на вентиляторах и кулере.',
         cats: 'Котики',
-        catsHint: 'Падающие котики на вентиляторах, видеокарта светится своим цветом.',
+        catsHint: 'Падающие котики на вентиляторах.',
         palms: 'Пальмы',
-        palmsHint: 'Отпуск: пальма качается на ветру над морем, иногда падает кокос; в кулере плещется вода, видеокарта светится как закат.',
+        palmsHint: 'Отпуск: пальма качается на ветру над морем, иногда падает кокос; в кулере плещется вода.',
         palm: 'Пальма (вентиляторы)',
         sea: 'Море (вентиляторы и кулер)',
-        sunset: 'Видеокарта (закат)',
         eq: 'Эквалайзер',
         eqHint: 'Цвета подстраиваются под музыку — настраивать нечего.',
-        eqGpu: 'Светится ровным голубым — первым цветом спиннера на лопастях.',
         fans: 'Вентиляторы и кулер',
-        gpu: 'Видеокарта',
         reset: 'Сбросить',
         pick: 'Выбрать цвет',
         brightness: 'Яркость',
@@ -191,7 +184,7 @@ function hsvToRgb(h, s, v) {
 
 // ---------- settings file ----------
 function sanitize(key, v) {
-    if (key === 'fans' || key === 'gpu' || key === 'sea' || key === 'color') {
+    if (key === 'fans' || key === 'sea' || key === 'color') {
         return Array.isArray(v) && v.length === 3 &&
             v.every(c => Number.isInteger(c) && c >= 0 && c <= 255) ? [...v] : undefined;
     }
@@ -665,9 +658,7 @@ function keyboardGroup(store) {
 }
 
 function equalizerGroup() {
-    const group = new Adw.PreferencesGroup({title: T.eq, description: T.eqHint});
-    group.add(new Adw.ActionRow({title: T.gpu, subtitle: T.eqGpu, subtitle_lines: 0}));
-    return group;
+    return new Adw.PreferencesGroup({title: T.eq, description: T.eqHint});
 }
 
 // Which effect is running: `airglow-fx current` prints stars | cats | eq | off.
