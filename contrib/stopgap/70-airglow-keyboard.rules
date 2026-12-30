@@ -1,0 +1,2 @@
+# Airglow: let the logged-in user control the backlight of the Razer Reclusa X Mini 65% (1532:02e3)
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="02e3", TAG+="uaccess"
