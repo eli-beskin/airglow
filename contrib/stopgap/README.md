@@ -22,6 +22,7 @@ They are bash wrappers with an embedded Python loop, started by systemd user ser
 | `airglow-palms.service` | `~/.config/systemd/user/` | Palms effect, `Conflicts=` with stars, cats and the equalizer |
 | `airglow-eq.service` | `~/.config/systemd/user/` | Equalizer effect, `Conflicts=` with stars and cats |
 | `airglow-keyboard.service` | `~/.config/systemd/user/` | Runs `airglow-keyboard run`; independent of OpenRGB and of the effect services |
+| `70-airglow-keyboard.rules` | `/etc/udev/rules.d/` | udev rule: gives the logged-in user access to the keyboard's hidraw devices |
 
 Runtime: a Python venv in `~/.local/share/airglow/venv` with `openrgb-python==0.3.8` and `numpy` (same path as architecture §10). `numpy` is needed only by the equalizer (FFT).
 The venv is built on a Python managed by [uv](https://docs.astral.sh/uv/) (in `~/.local/share/uv/python`), not on the host `python3`: an image update or rollback that changes the host Python version no longer breaks it.
@@ -60,6 +61,9 @@ For a switch in GNOME's Quick Settings menu and a settings window for colors, se
 Optional, only for a Razer Reclusa X Mini 65% (USB `1532:02e3`):
 
 ```bash
+sudo install -m 644 70-airglow-keyboard.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+sudo udevadm trigger --action=change --subsystem-match=hidraw
 cp airglow-keyboard ~/.local/bin/ && chmod +x ~/.local/bin/airglow-keyboard
 cp airglow-keyboard.service ~/.config/systemd/user/
 systemctl --user daemon-reload
@@ -154,7 +158,8 @@ Device and zones as reported by OpenRGB 1.1 (`--list`):
 
 ### Keyboard (`airglow-keyboard`)
 
-- For the Razer Reclusa X Mini 65% (`1532:02e3`). OpenRGB 1.1 does not list it, so the script speaks Razer's protocol itself: 90-byte HID feature reports through `/dev/hidraw*`. Standard library only, no venv, no root, no kernel module. It needs read/write access to the keyboard's hidraw device, which the reference machine already gives.
+- For the Razer Reclusa X Mini 65% (`1532:02e3`). OpenRGB 1.1 does not list it, so the script speaks Razer's protocol itself: 90-byte HID feature reports through `/dev/hidraw*`. Standard library only, no venv, no kernel module; root is needed only once, to install the udev rule.
+- `70-airglow-keyboard.rules` gives the logged-in user read/write access to the keyboard's hidraw devices. Without it the log says `Permission denied: '/dev/hidraw…'`. Until December 2026 the reference machine worked without the rule, because `92-viia.rules` in its image (Universal Blue's `ublue-os-udev-rules`) opened every hidraw device; the Fedora 45 image no longer has that package. Files in `/etc` survive image updates.
 - `follow` shows the running effect's `fans` color as a steady light (light blue for the equalizer, whose colors are not a setting) and goes dark when the case lighting is off. It asks systemd once a second which effect runs.
 - `wave`, `spectrum` and `breathing` run inside the keyboard; the script only starts them. `stored` shows the lighting saved in the keyboard.
 - Commands are sent only when something changes, and again after a resume from sleep or a replug. Nothing is written to the keyboard's own memory: when the service stops, its stored lighting comes back.
