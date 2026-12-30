@@ -19,12 +19,11 @@ It is a thin front end: switching runs `~/.local/bin/airglow-fx`, and the state 
 
 Then a group each for **Stars**, **Cats** and **Palms**:
 
-- **Fans and cooler** and **Graphics card** colors (palms: **Palm**, **Sea** and **Graphics card (sunset)**): a color wheel (hue around, saturation from the centre), a brightness slider, R / G / B fields, a HEX field (`#00FF5E` or `0, 255, 94`) and quick presets.
-- The graphics card glows steadily in its color. There is no blinking: every write to the card made GNOME drop frames (details in [../stopgap/README.md](../stopgap/README.md#how-the-scripts-work)).
+- **Fans and cooler** color (palms: **Palm** and **Sea**): a color wheel (hue around, saturation from the centre), a brightness slider, R / G / B fields, a HEX field (`#00FF5E` or `0, 255, 94`) and quick presets.
 - **Reset** returns a group to its defaults.
 - The top line and the group title show which effect is on the case right now (from `airglow-fx current`, re-checked every 2 s), so it is clear which group changes the lights.
 
-The **Equalizer** group only describes what the graphics card does: its colors follow the music.
+The **Equalizer** group has nothing to set: its colors follow the music.
 
 The window writes `~/.config/airglow/stopgap.json` about 0.15 s after each change, and the running effect re-reads it within a quarter of a second, so the case changes while you drag. Keys the window does not know about are kept. The file format is described in [../stopgap/README.md](../stopgap/README.md#live-settings-view-and-colors).
 
